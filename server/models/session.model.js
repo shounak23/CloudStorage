@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+const REFRESH_DAYS = 7;
 
 const sessionSchema = new mongoose.Schema(
   {
@@ -6,11 +7,30 @@ const sessionSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
+      index: true,
     },
 
-    refreshToken: {
+    // hash of the refresh token (never store the raw token)
+    refreshTokenHash: {
       type: String,
       required: true,
+    },
+
+    // previous token hash, accepted only during the grace window
+    prevRefreshTokenHash: {
+      type: String,
+      default: null,
+    },
+
+    rotatedAt: {
+      type: Date,
+      default: null,
+    },
+
+    // device info shown in the "Active devices" list
+    deviceName: {
+      type: String, // e.g. "Chrome on Windows"
+      default: "Unknown device",
     },
 
     ip: {
@@ -28,6 +48,16 @@ const sessionSchema = new mongoose.Schema(
       default: true,
     },
 
+    revokedAt: {
+      type: Date,
+      default: null,
+    },
+
+    revokedReason: {
+      type: String, // "logout" | "logout_all" | "replaced" | "device_limit" | "reuse_detected" | "password_change"
+      default: null,
+    },
+
     loginTime: {
       type: Date,
       default: Date.now,
@@ -40,13 +70,16 @@ const sessionSchema = new mongoose.Schema(
 
     expiresAt: {
       type: Date,
-      default: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
+      default: () => new Date(Date.now() + REFRESH_DAYS * 24 * 60 * 60 * 1000), // 7 days
     },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
 // Auto delete expired sessions from DB
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+// fast lookup of a user's active sessions (device limit, session list)
+sessionSchema.index({ userId: 1, isValid: 1, lastActive: -1 });
 
 export const Session = mongoose.model("Session", sessionSchema);

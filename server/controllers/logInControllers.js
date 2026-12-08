@@ -1,3 +1,4 @@
+import jwt from "jsonwebtoken";
 import { User } from "../models/user.model.js";
 import bcrypt from "bcrypt";
 import { ApiResponse } from "../utils/apiResponse.js";
@@ -6,59 +7,90 @@ import { generateRefreshToken } from "../utils/generateRefreshToken.js";
 import { generateAccessToken } from "../utils/generateAccessToken.js";
 import { Session } from "../models/session.model.js";
 import { logActivity } from "../utils/logActivity.js";
+import { UAParser } from "ua-parser-js";
+import { hashToken } from "../utils/hashToken.js";
+import { getDeviceName } from "../utils/getDeviceName.js";
 
 export const loginController = async (req, res, next) => {
   try {
+    // 1. check email and password
     const { email, password } = req.body;
 
     if (!email || !password) throw new ApiError(400, "All fields are required");
 
     const user = await User.findOne({ email });
     if (!user) throw new ApiError(401, "Invalid credentials");
-    console.log("userDetails", user);
+
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) throw new ApiError(401, "Invalid credentials");
 
-    // check user is already loggedIn from same device or not
-    const anySession = await Session.findOne({
-      userId: user._id,
-      isValid: true,
-    });
+    // 2. same browser check: remove the session of an old cookie
+    const oldRefreshToken = req.cookies.refreshToken;
 
-    // check user is already loggedIn from same device or not
-    const sameDeviceSession = await Session.findOne({
-      userId: user._id,
-      userAgent: req.headers["user-agent"], // ← same device check
-      isValid: true,
-    });
-
-    if (anySession) {
-      if (process.env.MULTIDEVICE_LOGIN != 1) {
-        // single device mode → block any new login from any device
-        throw new ApiError(403, "Already logged in from another device");
+    if (oldRefreshToken) {
+      try {
+        // just decode the refresh token
+        const decodedOldRefreshToken = jwt.decode(oldRefreshToken);
+        if (decodedOldRefreshToken?.userId && decodedOldRefreshToken?.sid) {
+          // delete the old session of whoever owned this browser
+          await Session.deleteOne({
+            _id: decodedOldRefreshToken.sid,
+            userId: decodedOldRefreshToken.userId,
+          });
+        }
+      } catch (error) {
+        // bad cookie must never fail the login
       }
     }
 
-    if (sameDeviceSession) {
-      // same device logging in again → delete old session, create new one
-      await Session.deleteOne({
-        userId: user._id,
-        userAgent: req.headers["user-agent"],
+    // 3. count this user's active sessions
+
+    const activeFilter = {
+      userId: user._id,
+      isValid: true,
+      expiresAt: { $gt: new Date() },
+    };
+
+    const activeLogInCount = await Session.countDocuments(activeFilter);
+
+    if (process.env.MULTIDEVICE_LOGIN != 1) {
+      // single device mode
+      if (activeCount > 0) {
+        throw new ApiError(403, "Already logged in from another device");
+      }
+    } else if (activeLogInCount >= 5) {
+      // multi device mode: remove the oldest session to make room
+      const oldest = await Session.findOne(activeFilter).sort({
+        lastActive: 1,
       });
+      if (oldest) {
+        await Session.deleteOne({ _id: oldest._id });
+      }
     }
 
-    // generate access token
-    const accessToken = generateAccessToken(user._id, user.email, user.role);
-    // Generate JWT token - refresh
-    const refreshToken = generateRefreshToken(user._id);
+    // 4. create session (id exists before saving)
     // Save session in DB  ← this is the new step
-    await Session.create({
+    const sessionDetails = new Session({
       userId: user._id,
-      refreshToken,
+      deviceName: getDeviceName(req.headers["user-agent"]),
       ip: req.ip,
       userAgent: req.headers["user-agent"],
     });
-    // set Refresh token in cookie
+
+    // 5. generate tokens with the session id
+    // generate access token
+    const accessToken = generateAccessToken(
+      user._id,
+      user.role,
+      sessionDetails._id,
+    );
+    // Generate JWT token - refresh
+    const refreshToken = generateRefreshToken(user._id, sessionDetails._id);
+
+    sessionDetails.refreshTokenHash = hashToken(refreshToken);
+    await sessionDetails.save();
+
+    // 6. cookie
     res.cookie("refreshToken", refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
@@ -80,6 +112,7 @@ export const loginController = async (req, res, next) => {
         id: user._id,
         email: user.email,
         username: user.username,
+        role: user.role,
         accessToken,
       }),
     );
