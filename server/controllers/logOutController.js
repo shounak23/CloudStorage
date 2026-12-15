@@ -1,18 +1,26 @@
 import { Session } from "../models/session.model.js";
 import { ApiResponse } from "../utils/apiResponse.js";
-import { ApiError } from "../utils/apiError.js";
+import { logActivity } from "../utils/logActivity.js";
 
 export const logOutController = async (req, res, next) => {
   try {
-    const refreshToken = req.cookies.refreshToken;
+    await Session.updateOne(
+      { _id: req.sessionId, userId: req.user._id },
+      {
+        $set: {
+          isValid: false,
+          revokedAt: new Date(),
+          revokedReason: "logout",
+        },
+      },
+    );
 
-    if (!refreshToken) throw new ApiError(401, "No refresh token found");
-
-    // ✅ delete only THIS device session using refreshToken
-    await Session.deleteOne({
+    await logActivity({
       userId: req.user._id,
-      refreshToken,
-      isValid: true,
+      action: "logout",
+      status: "success",
+      ip: req.ip,
+      userAgent: req.headers["user-agent"],
     });
 
     // clear refresh token cookie

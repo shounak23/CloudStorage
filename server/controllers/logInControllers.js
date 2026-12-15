@@ -7,7 +7,6 @@ import { generateRefreshToken } from "../utils/generateRefreshToken.js";
 import { generateAccessToken } from "../utils/generateAccessToken.js";
 import { Session } from "../models/session.model.js";
 import { logActivity } from "../utils/logActivity.js";
-import { UAParser } from "ua-parser-js";
 import { hashToken } from "../utils/hashToken.js";
 import { getDeviceName } from "../utils/getDeviceName.js";
 
@@ -53,9 +52,11 @@ export const loginController = async (req, res, next) => {
 
     const activeLogInCount = await Session.countDocuments(activeFilter);
 
+    console.log("activeLogInCount", activeLogInCount);
+
     if (process.env.MULTIDEVICE_LOGIN != 1) {
       // single device mode
-      if (activeCount > 0) {
+      if (activeLogInCount >= 1) {
         throw new ApiError(403, "Already logged in from another device");
       }
     } else if (activeLogInCount >= 5) {

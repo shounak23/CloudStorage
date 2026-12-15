@@ -6,6 +6,10 @@ import { generateRefreshToken } from "../utils/generateRefreshToken.js";
 import { generateAccessToken } from "../utils/generateAccessToken.js";
 import { ApiResponse } from "../utils/apiResponse.js";
 import { User } from "../models/user.model.js";
+import { hashToken } from "../utils/hashToken.js";
+
+const GRACE_MS = (Number(process.env.REFRESH_GRACE_SECONDS) || 20) * 1000;
+const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const refreshTokenController = async (req, res, next) => {
   try {
@@ -15,46 +19,79 @@ export const refreshTokenController = async (req, res, next) => {
       throw new ApiError(401, "Unauthorized - No refresh token");
     }
 
-    // verify refresh token
+    // 1. verify signature + expiry
     const decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET);
 
-    // check session exists and is valid
+    // 2. find this device's session
     const session = await Session.findOne({
+      _id: decoded.sid,
       userId: decoded.userId,
-      refreshToken,
       isValid: true,
+      expiresAt: { $gt: new Date() },
     });
     if (!session) {
       throw new ApiError(401, "Unauthorized - No session found");
     }
 
+    // 3. compare token hash: current, or previous within the grace window
+    const incomingHash = hashToken(refreshToken);
+    const isCurrent = incomingHash === session.refreshTokenHash;
+    const isPrevInGrace =
+      incomingHash === session.prevRefreshTokenHash &&
+      session.rotatedAt &&
+      Date.now() - session.rotatedAt.getTime() <= GRACE_MS;
+
+    if (!isCurrent && !isPrevInGrace) {
+      // old token used after the grace window: possible theft
+      await Session.updateOne(
+        { _id: session._id },
+        {
+          $set: {
+            isValid: false,
+            revokedAt: new Date(),
+            revokedReason: "reuse_detected",
+          },
+        },
+      );
+      throw new ApiError(401, "Unauthorized - Invalid refresh token");
+    }
+
+    // 4. load user
     const userDetails = await User.findById(decoded.userId).select("-password");
     if (!userDetails) throw new ApiError(401, "User not found");
 
-    // regenerate access token
+    // 5. new tokens (same sid)
     const newAccessToken = generateAccessToken(
       userDetails._id,
-      userDetails.email,
       userDetails.role,
+      session._id,
     );
-    // reGenerate JWT token - refresh
-    const newRefreshToken = generateRefreshToken(decoded.userId);
-    // update session with new refresh token
-    await Session.updateOne(
-      { userId: decoded.userId, isValid: true }, // for single device login
-      // { userId: session._id, isValid: true }, // for multi device login
-      {
-        refreshToken: newRefreshToken,
-        lastActive: Date.now(),
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      }, // ✅ reset 7 days
-    );
-    // set Refresh token in cookie
-    res.cookie("refreshToken", newRefreshToken, {
+    const newRefreshToken = generateRefreshToken(userDetails._id, session._id);
+
+    // 6. rotate on THIS session only
+    // in the grace case keep the existing hashes, so the first tab's
+    // new token stays valid
+
+    if (isCurrent) {
+      await Session.updateOne(
+        { _id: session._id },
+        {
+          $set: {
+            prevRefreshTokenHash: session.refreshTokenHash,
+            refreshTokenHash: hashToken(newRefreshToken),
+            rotatedAt: new Date(),
+            lastActive: new Date(),
+            expiresAt: new Date(Date.now() + SESSION_MS),
+          },
+        },
+      );
+    }
+
+    res.cookie("refreshToken", isCurrent ? newRefreshToken : refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days in milliseconds
+      maxAge: SESSION_MS,
     });
 
     return res.status(200).json(
