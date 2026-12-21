@@ -7,5 +7,6 @@ export const validate = (schema) => (req, res, next) => {
     console.log(message);
     return next(new ApiError(400, message));
   }
+  req.body = result.data; // cleaned data only
   next();
 };

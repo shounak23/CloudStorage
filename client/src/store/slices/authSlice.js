@@ -39,7 +39,6 @@ const authSlice = createSlice({
       state.isLoading = false;
       state.error = null;
     },
-
     setAuthChecking: (state, action) => {
       state.isAuthChecking = action.payload;
     },

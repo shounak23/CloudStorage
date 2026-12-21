@@ -9,7 +9,7 @@ import { User } from "../models/user.model.js";
 import { hashToken } from "../utils/hashToken.js";
 
 const GRACE_MS = (Number(process.env.REFRESH_GRACE_SECONDS) || 20) * 1000;
-const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_MS = process.env.SESSION_MS * 24 * 60 * 60 * 1000;
 
 export const refreshTokenController = async (req, res, next) => {
   try {

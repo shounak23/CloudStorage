@@ -32,10 +32,19 @@ export const loginController = async (req, res, next) => {
         const decodedOldRefreshToken = jwt.decode(oldRefreshToken);
         if (decodedOldRefreshToken?.userId && decodedOldRefreshToken?.sid) {
           // delete the old session of whoever owned this browser
-          await Session.deleteOne({
-            _id: decodedOldRefreshToken.sid,
-            userId: decodedOldRefreshToken.userId,
-          });
+          await Session.updateOne(
+            {
+              _id: decodedOldRefreshToken.sid,
+              userId: decodedOldRefreshToken.userId,
+            },
+            {
+              $set: {
+                isValid: false,
+                revokedAt: new Date(),
+                revokedReason: "replaced",
+              },
+            },
+          );
         }
       } catch (error) {
         // bad cookie must never fail the login
@@ -51,8 +60,6 @@ export const loginController = async (req, res, next) => {
     };
 
     const activeLogInCount = await Session.countDocuments(activeFilter);
-
-    console.log("activeLogInCount", activeLogInCount);
 
     if (process.env.MULTIDEVICE_LOGIN != 1) {
       // single device mode

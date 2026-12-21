@@ -21,14 +21,11 @@ const fileSlice = createSlice({
       state.isLoading = false;
     },
 
-    setFileLoading: (state, action) => {
-      state.isLoading = action.payload;
-    },
+    // setFileLoading: (state, action) => {
+    //   state.isLoading = action.payload;
+    // },
 
-    logout: (state) => {
-      state.files = null;
-      state.isLoading = false;
-    },
+    resetFileSlice: () => initialState,
 
     addFile: (state, action) => {
       state.files.unshift(action.payload);
@@ -54,6 +51,7 @@ export const {
   removeFile,
   setUploadProgress,
   setUploading,
+  resetFileSlice,
 } = fileSlice.actions;
 
 export default fileSlice.reducer;
