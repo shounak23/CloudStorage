@@ -29,7 +29,12 @@ export const loginController = async (req, res, next) => {
     if (oldRefreshToken) {
       try {
         // just decode the refresh token
-        const decodedOldRefreshToken = jwt.decode(oldRefreshToken);
+        const decodedOldRefreshToken = jwt.verify(
+          oldRefreshToken,
+          process.env.REFRESH_TOKEN_SECRET,
+          { ignoreExpiration: true },
+        );
+        //jwt.decode(oldRefreshToken);
         if (decodedOldRefreshToken?.userId && decodedOldRefreshToken?.sid) {
           // delete the old session of whoever owned this browser
           await Session.updateOne(
@@ -103,7 +108,7 @@ export const loginController = async (req, res, next) => {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days in milliseconds
+      maxAge: process.env.REFRESH_DAYS * 24 * 60 * 60 * 1000, // days in milliseconds
     });
 
     // ✅ log successful login before sending response

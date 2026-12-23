@@ -9,7 +9,7 @@ import { User } from "../models/user.model.js";
 import { hashToken } from "../utils/hashToken.js";
 
 const GRACE_MS = (Number(process.env.REFRESH_GRACE_SECONDS) || 20) * 1000;
-const SESSION_MS = process.env.SESSION_MS * 24 * 60 * 60 * 1000;
+const REFRESH_DAYS = process.env.REFRESH_DAYS * 24 * 60 * 60 * 1000;
 
 export const refreshTokenController = async (req, res, next) => {
   try {
@@ -66,6 +66,7 @@ export const refreshTokenController = async (req, res, next) => {
       userDetails.role,
       session._id,
     );
+
     const newRefreshToken = generateRefreshToken(userDetails._id, session._id);
 
     // 6. rotate on THIS session only
@@ -81,19 +82,18 @@ export const refreshTokenController = async (req, res, next) => {
             refreshTokenHash: hashToken(newRefreshToken),
             rotatedAt: new Date(),
             lastActive: new Date(),
-            expiresAt: new Date(Date.now() + SESSION_MS),
+            expiresAt: new Date(Date.now() + REFRESH_DAYS),
           },
         },
       );
+
+      res.cookie("refreshToken", newRefreshToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        maxAge: REFRESH_DAYS,
+      });
     }
-
-    res.cookie("refreshToken", isCurrent ? newRefreshToken : refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: SESSION_MS,
-    });
-
     return res.status(200).json(
       new ApiResponse(200, "Token refreshed", {
         accessToken: newAccessToken,
